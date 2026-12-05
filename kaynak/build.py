@@ -1,8 +1,9 @@
 # Copyright 2026 Mehmet ERGULCU and the abarow contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# Builds the abarow logo: a blue coffee mug with the name written on it in two lines, "aba" over "row".
-# The letters are Outfit ExtraBold (fonts/Outfit-ExtraBold.ttf) converted to outlines, so the SVGs need no font.
+# Builds the abarow logo: a green coffee mug with the name written on it in two lines, "aba" over "row".
+# The colours and the type are those of abarow.com: the letters are Bricolage Grotesque ExtraBold
+# (fonts/BricolageGrotesque96pt-ExtraBold.ttf) converted to outlines, so the SVGs need no font.
 # usage (from the repository root): python kaynak/build.py .      (needs fonttools and Pillow)
 import os, sys
 from fontTools.ttLib import TTFont
@@ -13,18 +14,19 @@ from PIL import Image, ImageChops, ImageDraw
 
 out = sys.argv[1]
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BLUE, NAVY, WHITE = "#0b6bcb", "#10243a", "#ffffff"
+# the mug is a deeper green on light backgrounds and a softer one on dark; the letters are the site's paper colour
+GREEN, GREEN_DARK, PAPER, INK = "#0b6b4f", "#2c8a6a", "#f5f4ef", "#0f1113"
 
 # The mug, in the units of the design (body 300 x 340): tight top corners, round bottom, D handle on the right.
 BODY = "M20 0 H280 A20 20 0 0 1 300 20 V270 A70 70 0 0 1 230 340 H70 A70 70 0 0 1 0 270 V20 A20 20 0 0 1 20 0 Z"
 HANDLE = ("M296 70 H302 A90 85 0 0 1 392 155 A90 85 0 0 1 302 240 H296 Z "
           "M296 100 H302 A60 55 0 0 1 362 155 A60 55 0 0 1 302 210 H296 Z")
 W, H = 392, 340                     # ink box of the mug with its handle
-SIZE, LEADING, TRACK = 136, 0.88, -0.03   # letters: font size, line height and tracking (em)
+SIZE, LEADING, TRACK = 138, 0.84, -0.045  # letters: font size, line height and tracking (em)
 TEXT_CX, TEXT_CY = 150, 162         # centre of the two lines on the body
 
-# the static ExtraBold file, not the variable one: its glyphs have no overlapping contours
-font = TTFont(os.path.join(ROOT, "fonts", "Outfit-ExtraBold.ttf"))
+# the static 96 pt ExtraBold file, not the variable one: its glyphs have no overlapping contours
+font = TTFont(os.path.join(ROOT, "fonts", "BricolageGrotesque96pt-ExtraBold.ttf"))
 glyphs, cmap, upm = font.getGlyphSet(), font.getBestCmap(), font["head"].unitsPerEm
 s = SIZE / upm
 
@@ -62,20 +64,25 @@ def svg(viewbox, body):
 def write(name, text):
     open(os.path.join(out, name), "w", encoding="utf-8", newline="\n").write(text)
 
-COLOR = (f'<path fill="{BLUE}" fill-rule="evenodd" d="{HANDLE}"/><path fill="{BLUE}" d="{BODY}"/>'
-         f'<path fill="{WHITE}" d="{TEXT}"/>')
+def colour(mug):
+    return (f'<path fill="{mug}" fill-rule="evenodd" d="{HANDLE}"/><path fill="{mug}" d="{BODY}"/>'
+            f'<path fill="{PAPER}" d="{TEXT}"/>')
+
+# follows the viewer's colour scheme: the deeper green by default, the softer one in dark mode
+ADAPTIVE = (f'<style>.k{{fill:{GREEN}}}@media (prefers-color-scheme:dark){{.k{{fill:{GREEN_DARK}}}}}</style>'
+            f'<path class="k" fill-rule="evenodd" d="{HANDLE}"/><path class="k" d="{BODY}"/>'
+            f'<path fill="{PAPER}" d="{TEXT}"/>')
 # one colour: the letters are holes in the mug, so it works on any background
 MONO = (f'<mask id="harfler"><rect x="-100" y="-100" width="600" height="600" fill="#fff"/><path fill="#000" d="{TEXT}"/></mask>'
         f'<path fill="currentColor" fill-rule="evenodd" d="{HANDLE}"/>'
         f'<path fill="currentColor" mask="url(#harfler)" d="{BODY}"/>')
 
-write("abarow-isaret.svg", svg(box(40), COLOR))
+write("abarow-isaret.svg", svg(box(40), ADAPTIVE))
 write("abarow-isaret-tek-renk.svg", svg(box(40), MONO))
-write("favicon.svg", svg(box(8), COLOR))
-# The name is on the mug, so there is no separate lockup; these names are kept for the pages that link to them.
-write("abarow-logo-acik-zemin.svg", svg(box(40), COLOR))
-write("abarow-logo-koyu-zemin.svg", svg(box(40), COLOR))
-write("abarow-logo-tek-renk.svg", svg(box(40), MONO))
+write("favicon.svg", svg(box(8), ADAPTIVE))
+write("abarow-logo-acik-zemin.svg", svg(box(8), colour(GREEN)))       # for light backgrounds
+write("abarow-logo-koyu-zemin.svg", svg(box(8), colour(GREEN_DARK)))  # for dark backgrounds
+write("abarow-logo-tek-renk.svg", svg(box(8), MONO))
 
 # ---- PNG and ICO: the same geometry drawn with Pillow (4x supersampled) ----
 def flatten(path_cmds):
@@ -138,7 +145,7 @@ def flatten(path_cmds):
 def area(p):
     return sum(p[k][0] * p[(k + 1) % len(p)][1] - p[(k + 1) % len(p)][0] * p[k][1] for k in range(len(p))) / 2
 
-def raster(px, margin, background=None):
+def raster(px, margin, mug, background=None):
     """The colour mark as a square image of px pixels; margin in mug units."""
     k = 4
     size = max(W, H) + 2 * margin
@@ -162,12 +169,13 @@ def raster(px, margin, background=None):
                     winding = (ImageChops.add if outer else ImageChops.subtract)(winding, one)
         layer = winding.point(lambda v: 255 if v > 0 else 0)
         im.paste(Image.new("RGBA", im.size, color), (0, 0), layer)
-    fill(HANDLE, BLUE, evenodd=True)
-    fill(BODY, BLUE)
-    fill(TEXT, WHITE)
+    fill(HANDLE, mug, evenodd=True)
+    fill(BODY, mug)
+    fill(TEXT, PAPER)
     return im.resize((px, px), Image.LANCZOS)
 
-raster(1024, 150, NAVY).convert("RGB").save(os.path.join(out, "github-avatar.png"), optimize=True)
-raster(180, 40, WHITE).convert("RGB").save(os.path.join(out, "apple-touch-icon.png"), optimize=True)
-raster(256, 8).save(os.path.join(out, "favicon.ico"), sizes=[(16, 16), (32, 32), (48, 48)])
+# transparent background: GitHub shows it on white and on dark, so the softer green is used
+raster(1024, 110, GREEN_DARK).save(os.path.join(out, "github-avatar.png"), optimize=True)
+raster(180, 40, GREEN, PAPER).convert("RGB").save(os.path.join(out, "apple-touch-icon.png"), optimize=True)
+raster(256, 8, GREEN).save(os.path.join(out, "favicon.ico"), sizes=[(16, 16), (32, 32), (48, 48)])
 print("written to", os.path.abspath(out))
