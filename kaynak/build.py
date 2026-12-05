@@ -1,80 +1,173 @@
 # Copyright 2026 Mehmet ERGULCU and the abarow contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# Builds the abarow logo SVGs from one geometry (64 grid) and the wordmark path (wordmark.json).
-# usage (from the repository root): python kaynak/build.py .
-import json, math, os, sys
+# Builds the abarow logo: a blue coffee mug with the name written on it in two lines, "aba" over "row".
+# The letters are Outfit ExtraBold (fonts/Outfit-ExtraBold.ttf) converted to outlines, so the SVGs need no font.
+# usage (from the repository root): python kaynak/build.py .      (needs fonttools and Pillow)
+import os, sys
+from fontTools.ttLib import TTFont
+from fontTools.pens.svgPathPen import SVGPathPen
+from fontTools.pens.transformPen import TransformPen
+from fontTools.pens.boundsPen import BoundsPen
+from PIL import Image, ImageChops, ImageDraw
 
 out = sys.argv[1]
-os.makedirs(out, exist_ok=True)
-COOL, WARM = "#1b93b5", "#b5742f"      # code (A, arrow) / coffee (cup)
-INK_LIGHT, INK_DARK = "#16181d", "#e7e9ec"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BLUE, NAVY, WHITE = "#0b6bcb", "#10243a", "#ffffff"
 
-# The mug (64 grid): straight walls, rounded bottom, D handle. Its top edge (y 32) is the A's crossbar.
-MUG = "M11.5 32 H46.5 V54 A6.5 6.5 0 0 1 40 60.5 H18 A6.5 6.5 0 0 1 11.5 54 Z"
-HANDLE = "M46.5 37 H50.5 A5.75 5.75 0 0 1 56.25 42.75 V48.25 A5.75 5.75 0 0 1 50.5 54 H46.5"
-MUG_TOP, MUG_BOTTOM = 32, 60.5
-# A (arrow): apex (29, 13), feet 10.6 to either side, 34 lower
-A_PATH, A_APEX_Y, A_DX, A_DY = "M18.4 47 L29 13 L39.6 47", 13, 10.6, 34
-A_STROKE, MUG_STROKE = 3, 3
-FAV_A_STROKE, FAV_MUG_STROKE = 4.5, 4.5   # favicon: thicker, so 16-32 px stays visible
+# The mug, in the units of the design (body 300 x 340): tight top corners, round bottom, D handle on the right.
+BODY = "M20 0 H280 A20 20 0 0 1 300 20 V270 A70 70 0 0 1 230 340 H70 A70 70 0 0 1 0 270 V20 A20 20 0 0 1 20 0 Z"
+HANDLE = ("M296 70 H302 A90 85 0 0 1 392 155 A90 85 0 0 1 302 240 H296 Z "
+          "M296 100 H302 A60 55 0 0 1 362 155 A60 55 0 0 1 302 210 H296 Z")
+W, H = 392, 340                     # ink box of the mug with its handle
+SIZE, LEADING, TRACK = 136, 0.88, -0.03   # letters: font size, line height and tracking (em)
+TEXT_CX, TEXT_CY = 150, 162         # centre of the two lines on the body
 
-def strokes(favicon):
-    return (FAV_A_STROKE, FAV_MUG_STROKE) if favicon else (A_STROKE, MUG_STROKE)
+# the static ExtraBold file, not the variable one: its glyphs have no overlapping contours
+font = TTFont(os.path.join(ROOT, "fonts", "Outfit-ExtraBold.ttf"))
+glyphs, cmap, upm = font.getGlyphSet(), font.getBestCmap(), font["head"].unitsPerEm
+s = SIZE / upm
 
-def bounds(favicon=False):
-    """Ink box of the mark: the A's mitred tip is the top, the mug's outer edges the rest."""
-    wa, wc = strokes(favicon)
-    tip = A_APEX_Y - (wa / 2) / math.sin(math.atan(A_DX / A_DY))
-    return 11.5 - wc / 2, tip, 56.25 + wc / 2, MUG_BOTTOM + wc / 2
+def line(text, baseline, pen):
+    """Draws one line with its left edge at x = 0 and returns its advance width."""
+    x = 0.0
+    for ch in text:
+        g = glyphs[cmap[ord(ch)]]
+        g.draw(TransformPen(pen, (s, 0, 0, -s, x, baseline)))
+        x += g.width * s + TRACK * SIZE
+    return x
 
-def square(favicon=False, margin=4.5):
-    x0, y0, x1, y1 = bounds(favicon)
-    size = max(x1 - x0, y1 - y0) + 2 * margin
-    return f"{(x0 + x1 - size) / 2:.2f} {(y0 + y1 - size) / 2:.2f} {size:.2f} {size:.2f}"
+def letters(dx=0.0, dy=0.0):
+    pen = SVGPathPen(glyphs, ntos=lambda v: ("%.2f" % v).rstrip("0").rstrip("."))
+    for text, base in (("aba", 0), ("row", LEADING * SIZE)):
+        line(text, base, TransformPen(pen, (1, 0, 0, 1, dx, dy)))
+    return pen.getCommands()
 
-def mark(favicon=False, mono=None):
-    """The A (arrow) dipping into the mug."""
-    a = A_PATH
-    wa, wc = strokes(favicon)
-    ca, cc = (mono, mono) if mono else (COOL, WARM)
-    return (f'<g fill="none" stroke="{cc}" stroke-width="{wc}" stroke-linecap="round" stroke-linejoin="round">'
-            f'<path d="{MUG}"/><path d="{HANDLE}"/></g>'
-            f'<g fill="none" stroke="{ca}" stroke-width="{wa}" stroke-linecap="round" stroke-linejoin="miter" stroke-miterlimit="6">'
-            f'<path d="{a}"/></g>')
+b = BoundsPen(glyphs)
+for text, base in (("aba", 0), ("row", LEADING * SIZE)):
+    line(text, base, b)
+x0, y0, x1, y1 = b.bounds
+TEXT = letters(TEXT_CX - (x0 + x1) / 2, TEXT_CY - (y0 + y1) / 2)
 
 HEAD = '<!-- Copyright 2026 Mehmet ERGULCU and the abarow contributors\n     SPDX-License-Identifier: Apache-2.0 -->\n'
 
-def svg(viewbox, body, title, w=None, h=None):
-    size = f' width="{w}" height="{h}"' if w else ""
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{viewbox}"{size} role="img" aria-label="{title}">\n'
-            f'{HEAD}<title>{title}</title>\n{body}\n</svg>\n')
+def box(margin):
+    size = max(W, H) + 2 * margin
+    return f"{(W - size) / 2:g} {(H - size) / 2:g} {size:g} {size:g}"
+
+def svg(viewbox, body):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{viewbox}" role="img" aria-label="abarow">\n'
+            f'{HEAD}<title>abarow</title>\n{body}\n</svg>\n')
 
 def write(name, text):
     open(os.path.join(out, name), "w", encoding="utf-8", newline="\n").write(text)
 
-# the mark, centred in a square; the favicon with a tighter margin so it fills the tab icon
-MARK_VB = square()
-FAV_VB = square(favicon=True, margin=1)
-write("abarow-isaret.svg", svg(MARK_VB, mark(), "abarow"))
-write("abarow-isaret-tek-renk.svg", svg(MARK_VB, mark(mono="currentColor"), "abarow"))
-write("favicon.svg", svg(FAV_VB, mark(favicon=True), "abarow"))
+COLOR = (f'<path fill="{BLUE}" fill-rule="evenodd" d="{HANDLE}"/><path fill="{BLUE}" d="{BODY}"/>'
+         f'<path fill="{WHITE}" d="{TEXT}"/>')
+# one colour: the letters are holes in the mug, so it works on any background
+MONO = (f'<mask id="harfler"><rect x="-100" y="-100" width="600" height="600" fill="#fff"/><path fill="#000" d="{TEXT}"/></mask>'
+        f'<path fill="currentColor" fill-rule="evenodd" d="{HANDLE}"/>'
+        f'<path fill="currentColor" mask="url(#harfler)" d="{BODY}"/>')
 
-# lockup: wordmark x-height = mug's top edge, baseline = mug's bottom edge (outer edges of the stroke)
-wm = json.load(open(os.path.join(os.path.dirname(__file__), "wordmark.json")))
-x0, _, x1, _ = wm["bounds"]
-top, base = MUG_TOP - MUG_STROKE / 2, MUG_BOTTOM + MUG_STROKE / 2
-s = (base - top) / wm["xHeight"]
-TEXT_X = 71
-tx = TEXT_X - x0 * s
-word = lambda color: f'<path fill="{color}" transform="translate({tx:.2f} {base}) scale({s:.5f})" d="{wm["d"]}"/>'
-right = TEXT_X + (x1 - x0) * s
-_, tip, _, _ = bounds()
-LOCK_VB = f"8 {tip - 1.5:.2f} {right + 1.5 - 8:.1f} {base + 1.5 - (tip - 1.5):.2f}"
-write("abarow-logo-acik-zemin.svg", svg(LOCK_VB, mark() + word(INK_LIGHT), "abarow"))
-write("abarow-logo-koyu-zemin.svg", svg(LOCK_VB, mark() + word(INK_DARK), "abarow"))
-write("abarow-logo-tek-renk.svg", svg(LOCK_VB, mark(mono="currentColor") + word("currentColor"), "abarow"))
-print("lockup viewBox", LOCK_VB)
+write("abarow-isaret.svg", svg(box(40), COLOR))
+write("abarow-isaret-tek-renk.svg", svg(box(40), MONO))
+write("favicon.svg", svg(box(8), COLOR))
+# The name is on the mug, so there is no separate lockup; these names are kept for the pages that link to them.
+write("abarow-logo-acik-zemin.svg", svg(box(40), COLOR))
+write("abarow-logo-koyu-zemin.svg", svg(box(40), COLOR))
+write("abarow-logo-tek-renk.svg", svg(box(40), MONO))
 
-# preview page (logo/index.html)
-exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "preview.py"), encoding="utf-8").read())
+# ---- PNG and ICO: the same geometry drawn with Pillow (4x supersampled) ----
+def flatten(path_cmds):
+    """SVG path (M/L/H/V/Q/C/A/Z as written above and by the pen) -> list of polygons."""
+    import math, re
+    toks = re.findall(r"[MLHVQCAZ]|-?\d*\.?\d+(?:e-?\d+)?", path_cmds)
+    polys, cur, i, cmd, x, y = [], [], 0, None, 0.0, 0.0
+    def num():
+        nonlocal i
+        i += 1
+        return float(toks[i - 1])
+    while i < len(toks):
+        if toks[i].isalpha():
+            cmd = toks[i]; i += 1
+        if cmd == "M":
+            if cur: polys.append(cur)
+            x, y = num(), num(); cur = [(x, y)]; cmd = "L"
+        elif cmd == "L":
+            x, y = num(), num(); cur.append((x, y))
+        elif cmd == "H":
+            x = num(); cur.append((x, y))
+        elif cmd == "V":
+            y = num(); cur.append((x, y))
+        elif cmd == "Q":
+            cx, cy, ex, ey = num(), num(), num(), num()
+            for k in range(1, 13):
+                t = k / 12
+                cur.append(((1 - t) ** 2 * x + 2 * (1 - t) * t * cx + t * t * ex, (1 - t) ** 2 * y + 2 * (1 - t) * t * cy + t * t * ey))
+            x, y = ex, ey
+        elif cmd == "C":
+            ax, ay, bx, by, ex, ey = num(), num(), num(), num(), num(), num()
+            for k in range(1, 17):
+                t = k / 16; u = 1 - t
+                cur.append((u ** 3 * x + 3 * u * u * t * ax + 3 * u * t * t * bx + t ** 3 * ex, u ** 3 * y + 3 * u * u * t * ay + 3 * u * t * t * by + t ** 3 * ey))
+            x, y = ex, ey
+        elif cmd == "A":
+            rx, ry, _rot, large, sweep, ex, ey = num(), num(), num(), num(), num(), num(), num()
+            # endpoint to centre form (no rotation is used here)
+            dx, dy = (x - ex) / 2, (y - ey) / 2
+            lam = dx * dx / (rx * rx) + dy * dy / (ry * ry)
+            if lam > 1: rx, ry = rx * math.sqrt(lam), ry * math.sqrt(lam)
+            num_ = max(0.0, rx * rx * ry * ry - rx * rx * dy * dy - ry * ry * dx * dx)
+            co = math.sqrt(num_ / (rx * rx * dy * dy + ry * ry * dx * dx)) * (1 if large != sweep else -1)
+            cxp, cyp = co * rx * dy / ry, -co * ry * dx / rx
+            cx, cy = cxp + (x + ex) / 2, cyp + (y + ey) / 2
+            a0 = math.atan2((dy - cyp) / ry, (dx - cxp) / rx)
+            a1 = math.atan2((-dy - cyp) / ry, (-dx - cxp) / rx)
+            da = a1 - a0
+            if sweep and da < 0: da += 2 * math.pi
+            if not sweep and da > 0: da -= 2 * math.pi
+            for k in range(1, 25):
+                a = a0 + da * k / 24
+                cur.append((cx + rx * math.cos(a), cy + ry * math.sin(a)))
+            x, y = ex, ey
+        elif cmd == "Z":
+            if cur: polys.append(cur); cur = []
+    if cur: polys.append(cur)
+    return polys
+
+def area(p):
+    return sum(p[k][0] * p[(k + 1) % len(p)][1] - p[(k + 1) % len(p)][0] * p[k][1] for k in range(len(p))) / 2
+
+def raster(px, margin, background=None):
+    """The colour mark as a square image of px pixels; margin in mug units."""
+    k = 4
+    size = max(W, H) + 2 * margin
+    sc = px * k / size
+    ox, oy = (size - W) / 2, (size - H) / 2
+    im = Image.new("RGBA", (px * k, px * k), background or (0, 0, 0, 0))
+    def fill(cmds, color, evenodd=False):
+        polys = flatten(cmds)
+        biggest = max(polys, key=lambda p: abs(area(p)))
+        outer_sign = 1 if area(biggest) > 0 else -1
+        # evenodd (the handle): the biggest contour is the shape, the rest are holes.
+        # nonzero (the letters): contours wound like the biggest one fill, even where they overlap; the others are holes.
+        is_outer = (lambda p: p is biggest) if evenodd else (lambda p: area(p) * outer_sign > 0)
+        # winding number per pixel: +1 for each outer contour over it, -1 for each hole; filled where it is above 0
+        winding = Image.new("L", im.size, 0)
+        for outer in (True, False):
+            for p in polys:
+                if is_outer(p) == outer:
+                    one = Image.new("L", im.size, 0)
+                    ImageDraw.Draw(one).polygon([((px_ + ox) * sc, (py_ + oy) * sc) for px_, py_ in p], fill=40)
+                    winding = (ImageChops.add if outer else ImageChops.subtract)(winding, one)
+        layer = winding.point(lambda v: 255 if v > 0 else 0)
+        im.paste(Image.new("RGBA", im.size, color), (0, 0), layer)
+    fill(HANDLE, BLUE, evenodd=True)
+    fill(BODY, BLUE)
+    fill(TEXT, WHITE)
+    return im.resize((px, px), Image.LANCZOS)
+
+raster(1024, 150, NAVY).convert("RGB").save(os.path.join(out, "github-avatar.png"), optimize=True)
+raster(180, 40, WHITE).convert("RGB").save(os.path.join(out, "apple-touch-icon.png"), optimize=True)
+raster(256, 8).save(os.path.join(out, "favicon.ico"), sizes=[(16, 16), (32, 32), (48, 48)])
+print("written to", os.path.abspath(out))
